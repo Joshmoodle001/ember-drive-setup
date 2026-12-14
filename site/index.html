@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A portable Windows 11 drive setup tool. Bootable USB media or a direct spare-drive install. Offline, x64, UEFI.">
+<title>Drive Setup for Windows 11 · 2.1 Preview</title>
+<style>
+:root{color-scheme:dark;--bg:#111925;--panel:#192536;--ink:#edf4ff;--soft:#becee1;--blue:#a6d4ff;--line:#3b4d64;--warn:#ffe1a2}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}main{width:min(960px,100% - 40px);margin:auto;padding:56px 0 40px}header{max-width:690px}h1,h2,p{margin:0}h1{font-size:clamp(2.4rem,6.8vw,4.7rem);line-height:1.02;letter-spacing:-.05em;margin:14px 0}h2{font-size:1.14rem;margin-bottom:7px}strong{color:var(--ink)}a{color:var(--blue);text-underline-offset:3px}a:focus-visible{outline:3px solid var(--warn);outline-offset:5px;border-radius:3px}.pill{display:inline-block;padding:3px 11px;border:1px solid var(--line);border-radius:99px;color:var(--blue);font-size:.83rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase}.lede{color:var(--soft);font-size:1.14rem;max-width:59ch}.warn{color:var(--warn);border-inline-start:4px solid #d4a14b;padding:.65em .95em;background:#2c2824;margin:22px 0 20px;border-radius:0 8px 8px 0;max-width:65ch}.actions{display:flex;gap:10px 20px;align-items:center;flex-wrap:wrap;margin:0 0 15px}.download{color:#111925;background:var(--blue);padding:9px 16px;border-radius:8px;text-decoration:none;font-weight:720}.meta{color:var(--soft);font-size:.94rem}.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:14px;margin:28px 0}.tiles article{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:15px 17px}.tiles p{color:var(--soft)}footer{border-top:1px solid var(--line);padding-top:17px;color:var(--soft);font-size:.93rem}code{font-size:.9em;overflow-wrap:anywhere}@media(max-width:600px){main{padding-top:32px}}
+</style>
+</head>
+<body><main>
+<header>
+<span class="pill">2.1 Preview</span>
+<h1>Drive Setup for Windows 11</h1>
+<p class="lede">Prepare a Windows Setup USB or install directly to a spare drive. The portable desktop app works offline and includes its source and validation notes.</p>
+<p class="warn"><strong>Use a disposable VM or a backed-up test drive.</strong> Setup erases the entire confirmed target. The app passed simulated checks, but USB boot and first boot have not yet been verified with this build.</p>
+<div class="actions"><a class="download" href="/Drive-Setup-2.1-Preview.zip" download>Download ZIP</a><a href="/Drive-Setup-2.1-Preview.zip.sha256">SHA-256</a><a href="/VALIDATION.txt">Validation record</a></div>
+<p class="meta">Windows 11 x64 · UEFI · Administrator approval required · Unsigned preview<br>Extract first, then open <code>DriveSetup.exe</code>. Bring your own <a href="https://www.microsoft.com/software-download/windows11">official Windows 11 ISO</a>.</p>
+</header>
+<section class="tiles" aria-label="Setup modes and options">
+<article><h2>Bootable USB</h2><p>Prepare Windows Setup media, then boot from the USB and choose the installation disk yourself.</p></article>
+<article><h2>Spare internal drive</h2><p>Apply Windows to the selected drive and create its own UEFI boot files. The app does not change the default boot order.</p></article>
+<article><h2>Optional setup</h2><p>Check your ISO’s hash, pre-create a local account, or opt into the TPM-only check bypass for clean USB installs. A local password is still required to sign in.</p></article>
+</section>
+<footer>Independent of Microsoft and Rufus. No ISO, telemetry, subscription, or online setup for the utility itself. <a href="/README.txt">Read the full setup and safety notes</a>.</footer>
+</main></body></html>

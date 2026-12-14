@@ -1,0 +1,9 @@
+*.exe
+*.zip
+*.iso
+*.wim
+*.swm
+*.esd
+autounattend.xml
+unattend.xml
+*.log
