@@ -16,8 +16,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Drive Setup")]
 [assembly: AssemblyDescription("Windows 11 drive installer and setup USB creator")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("3.0.0.0")]
+[assembly: AssemblyFileVersion("3.0.0.0")]
 
 namespace DriveSetup {
     static class Program {
@@ -63,7 +63,7 @@ namespace DriveSetup {
         internal bool Usb { get { return Bus.Equals("USB",StringComparison.OrdinalIgnoreCase); } }
         internal Device(Dictionary<string,object> obj) { Number=Data.I(obj,"number"); Bytes=Data.L(obj,"bytes"); Title=Data.S(obj,"title"); Bus=Data.S(obj,"bus"); Blocked=Data.S(obj,"blocked"); Key=Data.S(obj,"key"); Serial=Data.S(obj,"serial"); }
         public override string ToString() {
-            return "Disk "+Number+"   "+Title+"   ("+Data.Size(Bytes)+", "+Bus+")"+(Blocked==""?"":" [locked]");
+            return Title+"  •  "+Data.Size(Bytes)+"  •  Disk "+Number;
         }
     }
     sealed class Edition {
@@ -133,431 +133,556 @@ namespace DriveSetup {
         }
     }
 
+    static class Flow {
+        internal const int Image=0, Target=1, Review=2, Work=3;
+        internal static bool CanProceed(int page, bool busy, bool image, bool target, bool edition, bool planned) {
+            return !busy && (page==Image ? image : page==Target ? image && target && edition : page==Review && planned);
+        }
+        internal static string ErasePhrase(int disk) { return "ERASE DISK "+disk.ToString(CultureInfo.InvariantCulture); }
+        internal static bool CorrectErase(string text,int disk) { return String.Equals(text,ErasePhrase(disk),StringComparison.Ordinal); }
+    }
+
+    static class Skin {
+        internal static readonly Color Ink=Color.FromArgb(23,36,58), Text=Color.FromArgb(66,84,109),
+            Blue=Color.FromArgb(21,83,174), LightBlue=Color.FromArgb(227,239,253),
+            Border=Color.FromArgb(205,217,233), Surface=Color.FromArgb(239,244,250),
+            Red=Color.FromArgb(145,40,30), PaleRed=Color.FromArgb(255,237,233);
+
+        internal static Label Label(string text,float size,bool bold=false,Color? color=null) {
+            return new Label {Text=text,Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,
+                Font=new Font("Segoe UI",size,bold?FontStyle.Bold:FontStyle.Regular),
+                ForeColor=color??Ink,Margin=new Padding(0),AutoEllipsis=true};
+        }
+        internal static void Button(Button b,string label,bool primary=false,bool danger=false) {
+            b.Text=label; b.Dock=DockStyle.Fill; b.Margin=new Padding(4,4,0,4); b.FlatStyle=FlatStyle.Flat;
+            b.BackColor=primary?(danger?Red:Blue):Color.White;
+            b.ForeColor=primary?Color.White:Ink; b.FlatAppearance.BorderColor=primary?b.BackColor:Border;
+            b.FlatAppearance.MouseOverBackColor=primary?(danger?Color.FromArgb(119,28,20):Color.FromArgb(18,65,139)):LightBlue;
+            b.UseVisualStyleBackColor=false; b.Font=new Font("Segoe UI",10F,FontStyle.Bold);
+        }
+        internal static TableLayoutPanel Rows(params int[] heights) {
+            var t=new TableLayoutPanel {ColumnCount=2,RowCount=heights.Length,Dock=DockStyle.Top,
+                AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,BackColor=Color.White,
+                Padding=new Padding(24,14,24,16),Margin=new Padding(0),TabStop=false};
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100)); t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,145));
+            foreach(int h in heights) t.RowStyles.Add(new RowStyle(SizeType.Absolute,h));
+            return t;
+        }
+        internal static void Wide(TableLayoutPanel t,Control c,int row) { t.Controls.Add(c,0,row); t.SetColumnSpan(c,2); }
+        internal static void Field(TextBox t,string name,bool secret=false) {
+            t.Dock=DockStyle.Fill; t.AccessibleName=name; t.UseSystemPasswordChar=secret;
+            t.Font=new Font("Segoe UI",11F); t.Margin=new Padding(0,5,8,4);
+        }
+        internal static void Combo(ComboBox c,string name) {
+            c.Dock=DockStyle.Fill;c.DropDownStyle=ComboBoxStyle.DropDownList;c.Margin=new Padding(0,4,8,4);
+            c.AccessibleName=name;c.Font=new Font("Segoe UI",11F);c.IntegralHeight=false;c.DropDownHeight=240;
+        }
+    }
+
     sealed class SetupWindow : Form {
-        readonly Color Ink=Color.FromArgb(25,42,62), Accent=Color.FromArgb(3,96,185), Subtle=Color.FromArgb(76,92,112),
-            Paper=Color.FromArgb(246,248,252), Line=Color.FromArgb(214,224,236);
         readonly ComboBox devices=new ComboBox(), editions=new ComboBox();
-        readonly TextBox source=new TextBox(), checksum=new TextBox(), localName=new TextBox(), password=new TextBox(), passwordAgain=new TextBox();
-        readonly CheckBox compatibility=new CheckBox(), offlineAccount=new CheckBox();
-        readonly Button browse=new Button(), refresh=new Button(), preview=new Button(), start=new Button(), close=new Button();
-        readonly Label helper=new Label(), mode=new Label(), isoVersion=new Label(), message=new Label(), details=new Label(), optionNote=new Label(), accountNote=new Label(), optionValidation=new Label(), progressValue=new Label();
-        readonly ProgressBar bar=new ProgressBar();
+        readonly RadioButton usb=new RadioButton(), spare=new RadioButton();
+        readonly TextBox source=new TextBox();
+        readonly Button browse=new Button(), refresh=new Button(), advanced=new Button(), back=new Button(), next=new Button(), close=new Button(), showDetails=new Button();
+        readonly Label info=Skin.Label("",10,false,Skin.Text), targetNote=Skin.Label("",10,false,Skin.Text),
+            optionBadge=Skin.Label("",10,false,Skin.Text), status=Skin.Label("",10,false,Skin.Text),
+            reviewDrive=Skin.Label("",13,true), reviewImage=Skin.Label("",10,false,Skin.Text), reviewEdition=Skin.Label("",10,false,Skin.Text),
+            reviewAction=Skin.Label("",12,true), reviewWarning=Skin.Label("  This will erase everything on the selected drive.",10,true,Skin.Red),
+            reviewState=Skin.Label("",10,false,Skin.Text), workTitle=Skin.Label("",20,true), workStatus=Skin.Label("",11,false,Skin.Text);
+        readonly TextBox workDetail=new TextBox();
+        readonly Label[] stepLabels=new Label[3];
+        readonly Panel host=new Panel();
+        readonly TableLayoutPanel[] pages=new TableLayoutPanel[4];
+        readonly ProgressBar progress=new ProgressBar();
         readonly LinkLabel logLink=new LinkLabel();
-        readonly ToolTip helpTips=new ToolTip();
-        readonly List<Edition> allEditions=new List<Edition>();
-        readonly int[] accountRowHeights={25,32,24,32,24,32};
-        readonly Control[] accountFields=new Control[6];
-        TableLayoutPanel optionsLayout;
-        bool busy, quiet, refreshingOptions;
-        bool accountExpanded=true;
-        string isoPath="", logPath="";
+        readonly ToolTip tips=new ToolTip();
+        readonly List<Edition> isoEditions=new List<Edition>();
+        readonly List<Device> allDevices=new List<Device>();
+        Options options=new Options();
+        Dictionary<string,object> verifiedPlan;
+        int page=Flow.Image;
+        bool busy, quiet, succeeded, scanFailed;
+        string isoPath="",isoBuild="", logPath="";
+        Device Device {get{return devices.SelectedItem as Device;}}
+        Edition Edition {get{return editions.SelectedItem as Edition;}}
 
         internal SetupWindow() {
-            Text="Drive Setup | Windows 11";
+            Text="Drive Setup | Guided Windows 11";
             Icon=Icon.ExtractAssociatedIcon(Engine.AppPath);
-            Font=new Font("Segoe UI",9F);
-            AutoScaleMode=AutoScaleMode.Dpi;
-            StartPosition=FormStartPosition.CenterScreen;
-            ClientSize=new Size(700,750);
-            MinimumSize=new Size(540,520);
-            MaximizeBox=true;
-            BackColor=Paper;
-            ForeColor=Ink;
+            Font=new Font("Segoe UI",10F);
+            AutoScaleMode=AutoScaleMode.Dpi; StartPosition=FormStartPosition.CenterScreen;
+            ClientSize=new Size(685,600);MinimumSize=new Size(570,482);
+            ForeColor=Skin.Ink;BackColor=Skin.Surface;KeyPreview=true;
 
-            var stack=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=4, BackColor=Paper };
-            stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            stack.RowStyles.Add(new RowStyle(SizeType.Absolute,86));
-            stack.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            stack.RowStyles.Add(new RowStyle(SizeType.Absolute,99));
-            stack.RowStyles.Add(new RowStyle(SizeType.Absolute,63));
-            Controls.Add(stack);
-            var head=new Panel { Dock=DockStyle.Fill, BackColor=Ink, Margin=new Padding(0) };
-            var name=new Label { Text="Drive Setup", AutoSize=true, Font=new Font("Segoe UI",23F,FontStyle.Bold), ForeColor=Color.White, Location=new Point(17,10) };
-            var tag=new Label { Text="Windows 11  /  x64  /  UEFI", AutoSize=true, ForeColor=Color.FromArgb(198,217,239), Location=new Point(21,53) };
-            head.Controls.Add(name); head.Controls.Add(tag); stack.Controls.Add(head,0,0);
+            var frame=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(20,8,20,8),Margin=new Padding(0),BackColor=Skin.Surface};
+            frame.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            foreach(var style in new [] {new RowStyle(SizeType.Absolute,83),new RowStyle(SizeType.Absolute,44),new RowStyle(SizeType.Percent,100),new RowStyle(SizeType.Absolute,62)}) frame.RowStyles.Add(style);
+            Controls.Add(frame);
+            var hero=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Margin=new Padding(0),BackColor=Skin.Surface};
+            hero.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));hero.RowStyles.Add(new RowStyle(SizeType.Absolute,49));hero.RowStyles.Add(new RowStyle(SizeType.Absolute,28));
+            hero.Controls.Add(Skin.Label("Drive Setup",25,true),0,0);
+            hero.Controls.Add(Skin.Label("Set up Windows 11 on a USB or spare drive",11,false,Skin.Text),0,1);frame.Controls.Add(hero,0,0);
 
-            var viewport=new Panel { Dock=DockStyle.Fill, AutoScroll=true, Margin=new Padding(0), BackColor=Paper };
-            var section=new TableLayoutPanel { Dock=DockStyle.Top, AutoSize=true, AutoSizeMode=AutoSizeMode.GrowAndShrink, ColumnCount=2, RowCount=24, Padding=new Padding(20,10,20,9), Margin=new Padding(0), TabStop=false };
-            optionsLayout=section;
-            section.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            section.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,115));
-            foreach(int h in new []{23,31,30,23,31,24,24,30,28,23,31,26,26,33,27,27,25,32,24,32,24,32,48,28}) section.RowStyles.Add(new RowStyle(SizeType.Absolute,h));
-            viewport.Controls.Add(section);
-            stack.Controls.Add(viewport,0,1);
+            var tracker=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=3,RowCount=1,Margin=new Padding(0,0,0,9),TabStop=false};
+            for(int i=0;i<3;i++){
+                tracker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/3f));
+                var lab=Skin.Label(new []{"1   Windows file","2   Destination","3   Review"}[i],10,true);
+                lab.TextAlign=ContentAlignment.MiddleCenter;lab.Margin=new Padding(0,0,i==2?0:5,0);tracker.Controls.Add(lab,i,0);stepLabels[i]=lab;
+            }
+            frame.Controls.Add(tracker,0,1);
+            host.Dock=DockStyle.Fill;host.AutoScroll=true;host.BackColor=Color.White;host.Margin=new Padding(0);
+            frame.Controls.Add(host,0,2);
+            BuildImage();BuildTarget();BuildReview();BuildWork();
 
-            AddWide(section, Heading("01   TARGET DRIVE"), 0);
-            ConfigureCombo(devices); section.Controls.Add(devices,0,1);
-            devices.AccessibleName="Target drive";
-            devices.AccessibleDescription="Select a physical USB drive or a spare internal drive. The system disk, application disk, and source ISO disk are locked.";
-            ConfigureButton(refresh,"&Refresh"); section.Controls.Add(refresh,1,1);
-            ConfigureNote(helper,"Select the USB or internal drive you intend to erase."); AddWide(section,helper,2);
+            var footer=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=4,RowCount=1,Margin=new Padding(0),Padding=new Padding(0,8,0,0)};
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,87));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,88));footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,155));
+            footer.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            status.AccessibleName="Current status";footer.Controls.Add(status,0,0);
+            Skin.Button(close,"&Close");footer.Controls.Add(close,1,0);
+            Skin.Button(back,"&Back");footer.Controls.Add(back,2,0);
+            footer.Controls.Add(next,3,0);frame.Controls.Add(footer,0,3);
 
-            AddWide(section,Heading("02   WINDOWS INSTALLATION IMAGE"),3);
-            source.ReadOnly=true; source.Dock=DockStyle.Fill; source.Margin=new Padding(0,3,8,3); source.BackColor=Color.White;
-            source.AccessibleName="Selected ISO path";
-            source.Text="No Windows ISO selected";
-            section.Controls.Add(source,0,4);
-            ConfigureButton(browse,"Select &ISO"); section.Controls.Add(browse,1,4);
-            ConfigureNote(isoVersion,"Choose an unmodified Microsoft Windows 11 x64 ISO."); AddWide(section,isoVersion,5);
-            AddWide(section,Heading("Expected ISO SHA-256 (optional)"),6);
-            ConfigureField(checksum,"Expected ISO SHA-256");
-            checksum.MaxLength=256;
-            AddWide(section,checksum,7);
-            AddWide(section,SmallNote("Only use a checksum from your trusted source. An empty field skips the checksum comparison."),8);
-
-            AddWide(section,Heading("03   EDITION AND OUTPUT"),9);
-            ConfigureCombo(editions); AddWide(section,editions,10);
-            editions.AccessibleName="Windows edition";
-            ConfigureNote(mode,"USB creates bootable setup media. A spare internal drive receives Windows.");
-            AddWide(section,mode,11);
-
-            AddWide(section,Heading("04   SETUP OPTIONS"),12);
-            ConfigureCheck(compatibility,"Allow the Windows Setup TPM 2.0 check to be skipped (USB only)");
-            AddWide(section,compatibility,13);
-            ConfigureNote(optionNote,"Use standard checks unless your target requires compatibility mode.");
-            AddWide(section,optionNote,14);
-            ConfigureCheck(offlineAccount,"Set up a new local account offline");
-            offlineAccount.AccessibleDescription="Preconfigure one local administrator for a fresh install. The local password is still required to sign in.";
-            AddWide(section,offlineAccount,15);
-            ConfigureField(localName,"Local account name"); localName.MaxLength=32;
-            ConfigureField(password,"Temporary local account password");
-            password.UseSystemPasswordChar=true; password.MaxLength=128;
-            ConfigureField(passwordAgain,"Confirm temporary local account password");
-            passwordAgain.UseSystemPasswordChar=true; passwordAgain.MaxLength=128;
-            accountFields[0]=Heading("Local account name"); accountFields[1]=localName;
-            accountFields[2]=Heading("Temporary password"); accountFields[3]=password;
-            accountFields[4]=Heading("Confirm temporary password"); accountFields[5]=passwordAgain;
-            for(int i=0;i<accountFields.Length;i++) AddWide(section,accountFields[i],i+16);
-            ConfigureNote(accountNote,""); AddWide(section,accountNote,22);
-            ConfigureNote(optionValidation,""); optionValidation.ForeColor=Color.FromArgb(146,47,19); AddWide(section,optionValidation,23);
-
-            // Keep progress and the erase controls visible at small sizes and high DPI.
-            var statusArea=new TableLayoutPanel { Dock=DockStyle.Fill, BackColor=Paper, ColumnCount=2, RowCount=4, Padding=new Padding(20,4,20,3), Margin=new Padding(0), TabStop=false };
-            statusArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            statusArea.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,55));
-            statusArea.RowStyles.Add(new RowStyle(SizeType.Absolute,21));
-            statusArea.RowStyles.Add(new RowStyle(SizeType.Absolute,24));
-            statusArea.RowStyles.Add(new RowStyle(SizeType.Absolute,16));
-            statusArea.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            AddWide(statusArea,Heading("05   PROGRESS"),0);
-            message.Text="Detecting devices…"; message.AutoEllipsis=true; message.Dock=DockStyle.Fill; message.TextAlign=ContentAlignment.MiddleLeft; message.Margin=new Padding(0,0,7,0);
-            message.AccessibleName="Current setup status"; statusArea.Controls.Add(message,0,1);
-            progressValue.Dock=DockStyle.Fill; progressValue.TextAlign=ContentAlignment.MiddleRight; progressValue.AccessibleName="Progress percentage"; statusArea.Controls.Add(progressValue,1,1);
-            bar.Style=ProgressBarStyle.Continuous; bar.AccessibleName="Setup progress"; bar.Dock=DockStyle.Fill; bar.Margin=new Padding(0,1,0,3); AddWide(statusArea,bar,2);
-            ConfigureNote(details,"Preview makes no changes. Start still requires a separate erase confirmation.");
-            AddWide(statusArea,details,3);
-            stack.Controls.Add(statusArea,0,2);
-
-            helpTips.SetToolTip(compatibility,"Opt-in for fresh installations booted from this USB. No change to this PC’s firmware or running Windows. Unsupported configurations are not guaranteed updates.");
-            helpTips.SetToolTip(checksum,"Enter exactly 64 hexadecimal digits to compare the local ISO against a SHA-256 you obtained independently.");
-            helpTips.SetToolTip(password,"Use a unique temporary password. Do not reuse an existing password.");
-            helpTips.SetToolTip(start,"Recheck the drive and show the explicit erase confirmation.");
-            helpTips.SetToolTip(preview,"Review the exact drive, partitions, ISO, edition, and setup options without erasing anything.");
-
-            var foot=new TableLayoutPanel { Dock=DockStyle.Fill, BackColor=Color.White, ColumnCount=4, RowCount=1, Padding=new Padding(20,11,20,11), Margin=new Padding(0) };
-            foot.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            for(int i=0;i<3;i++) foot.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,100));
-            stack.Controls.Add(foot,0,3);
-            logLink.Text="Open logs"; logLink.Dock=DockStyle.Fill; logLink.TextAlign=ContentAlignment.MiddleLeft; logLink.LinkColor=Accent; logLink.Visible=false;
-            foot.Controls.Add(logLink,0,0);
-            ConfigureButton(preview,"&Preview"); foot.Controls.Add(preview,1,0);
-            ConfigureButton(start,"&Start"); start.FlatStyle=FlatStyle.Flat; start.FlatAppearance.BorderColor=Accent; start.ForeColor=Color.White; start.BackColor=Accent; foot.Controls.Add(start,2,0);
-            ConfigureButton(close,"&Close"); foot.Controls.Add(close,3,0);
-
-            refresh.Click += async (s,e) => await RefreshDevices(true);
-            browse.Click += async (s,e) => await BrowseIso();
-            devices.SelectedIndexChanged += (s,e) => { if(!quiet) { PopulateEditions(); UpdateControls(); } };
-            editions.SelectedIndexChanged += (s,e) => UpdateControls();
-            compatibility.CheckedChanged += (s,e) => UpdateControls();
-            offlineAccount.CheckedChanged += (s,e) => {
-                if(!offlineAccount.Checked) { localName.Clear(); ClearPasswords(); }
-                UpdateControls();
+            browse.Click+=async(s,e)=>await BrowseIso();
+            refresh.Click+=async(s,e)=>await RefreshDrives(true);
+            advanced.Click+=(s,e)=>EditOptions();
+            usb.CheckedChanged+=(s,e)=>{if(usb.Checked) ModeChanged();};
+            spare.CheckedChanged+=(s,e)=>{if(spare.Checked) ModeChanged();};
+            devices.SelectedIndexChanged+=(s,e)=>{if(!quiet){FillEditions();Apply();}};
+            editions.SelectedIndexChanged+=(s,e)=>{if(!quiet) Apply();};
+            showDetails.Click+=(s,e)=>{if(verifiedPlan!=null) using(var dialog=new ConfirmWindow(verifiedPlan,isoPath,true)) dialog.ShowDialog(this);};
+            next.Click+=async(s,e)=>await Advance();
+            back.Click+=(s,e)=>GoBack();
+            close.Click+=(s,e)=>Close();
+            logLink.LinkClicked+=(s,e)=>{if(Directory.Exists(logPath)) Process.Start(new ProcessStartInfo {FileName=logPath,UseShellExecute=true});};
+            FormClosing+=(s,e)=>{
+                if(busy&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;return;}
+                options.ClearSecret();
             };
-            foreach(var field in new []{checksum,localName,password,passwordAgain}) field.TextChanged += (s,e) => UpdateControls();
-            preview.Click += async (s,e) => await Review(false);
-            start.Click += async (s,e) => await Review(true);
-            close.Click += (s,e) => Close();
-            Shown += async (s,e) => await RefreshDevices(false);
-            FormClosing += (s,e) => { if(busy && e.CloseReason==CloseReason.UserClosing) { e.Cancel=true; System.Media.SystemSounds.Beep.Play(); } };
-            logLink.LinkClicked += (s,e) => {
-                if(Directory.Exists(logPath)) Process.Start(new ProcessStartInfo { FileName=logPath, UseShellExecute=true });
-            };
-            UpdateControls();
+            tips.SetToolTip(source,"Full file path is shown here after the ISO is selected.");
+            tips.SetToolTip(devices,"Only eligible drives for your chosen task are listed.");
+            ShowPage(Flow.Image);Say("Nothing has been changed.");
         }
 
-        Label Heading(string text) {
-            return new Label { Text=text, Font=new Font("Segoe UI",9F,FontStyle.Bold), Dock=DockStyle.Fill, TextAlign=ContentAlignment.MiddleLeft, Margin=new Padding(0) };
+        TableLayoutPanel Page(int id,string title,string subtitle,params int[] tail) {
+            var heights=new List<int>{42,31,9};heights.AddRange(tail);
+            var p=Skin.Rows(heights.ToArray());
+            Skin.Wide(p,Skin.Label(title,20,true),0);
+            Skin.Wide(p,Skin.Label(subtitle,11,false,Skin.Text),1);
+            pages[id]=p; return p;
         }
-        void ConfigureNote(Label label,string text) {
-            label.Text=text; label.ForeColor=Subtle; label.Dock=DockStyle.Fill; label.AutoEllipsis=true; label.Margin=new Padding(0);
+
+        void BuildImage() {
+            var p=Page(Flow.Image,"Choose your Windows file","Pick the Windows 11 ISO you downloaded.",25,42,37,43);
+            Skin.Wide(p,Skin.Label("Windows 11 ISO",10,true),3);
+            Skin.Field(source,"Windows ISO file");source.ReadOnly=true;source.BackColor=Color.White;source.Text="No file selected";
+            p.Controls.Add(source,0,4);Skin.Button(browse,"&Browse…",true);p.Controls.Add(browse,1,4);
+            info.Text="Drive Setup reads the file first. It doesn’t write to a drive yet.";
+            Skin.Wide(p,info,5);
+            var tip=Skin.Label("  Tip: Look in Downloads for a file ending in .iso.",10,false,Skin.Text);tip.BackColor=Skin.Surface;
+            Skin.Wide(p,tip,6);
         }
-        Label SmallNote(string text) {
-            var label=new Label(); ConfigureNote(label,text); return label;
+
+        void BuildTarget() {
+            var p=Page(Flow.Target,"Choose where Windows goes","Pick a task, then select the exact drive you want to use.",39,39,21,35,27,20,35,34);
+            ConfigureChoice(usb,"Create a setup USB");
+            ConfigureChoice(spare,"Install Windows on a spare drive");
+            Skin.Wide(p,usb,3);Skin.Wide(p,spare,4);
+            Skin.Wide(p,Skin.Label("Destination drive",10,true),5);
+            Skin.Combo(devices,"Destination drive");p.Controls.Add(devices,0,6);
+            Skin.Button(refresh,"&Refresh drives");p.Controls.Add(refresh,1,6);
+            Skin.Wide(p,targetNote,7);
+            Skin.Wide(p,Skin.Label("Windows edition",10,true),8);
+            Skin.Combo(editions,"Windows edition");Skin.Wide(p,editions,9);
+            p.Controls.Add(optionBadge,0,10);Skin.Button(advanced,"More &options…");p.Controls.Add(advanced,1,10);
         }
-        void ConfigureField(TextBox field,string name) {
-            field.Dock=DockStyle.Fill; field.Margin=new Padding(0,2,0,4); field.AccessibleName=name;
+
+        void ConfigureChoice(RadioButton radio,string label) {
+            radio.Text=label;radio.Dock=DockStyle.Fill;radio.Font=new Font("Segoe UI",12F,FontStyle.Bold);
+            radio.Padding=new Padding(10,0,0,0);radio.Margin=new Padding(0,0,0,4);radio.BackColor=Skin.Surface;
+            radio.AccessibleName=label;
         }
-        void ConfigureCheck(CheckBox box,string text) {
-            box.Text=text; box.Dock=DockStyle.Fill; box.Margin=new Padding(0); box.TextAlign=ContentAlignment.MiddleLeft; box.AccessibleName=text;
+
+        void BuildReview() {
+            var p=Page(Flow.Review,"Review before you erase","Make sure the drive below is the one you want to erase.",32,35,30,28,42,41,34);
+            reviewAction.BackColor=Skin.LightBlue; reviewAction.Padding=new Padding(9,0,0,0);
+            Skin.Wide(p,reviewAction,3); Skin.Wide(p,reviewDrive,4); Skin.Wide(p,reviewImage,5);Skin.Wide(p,reviewEdition,6);
+            reviewWarning.BackColor=Skin.PaleRed; Skin.Wide(p,reviewWarning,7);
+            Skin.Wide(p,reviewState,8);
+            Skin.Button(showDetails,"View &details");p.Controls.Add(showDetails,1,9);
         }
-        void ConfigureCombo(ComboBox box) {
-            box.DropDownStyle=ComboBoxStyle.DropDownList; box.Dock=DockStyle.Fill; box.Margin=new Padding(0,2,8,2); box.IntegralHeight=false; box.DropDownHeight=225;
+
+        void BuildWork() {
+            var p=Skin.Rows(49,38,36,128,33);pages[Flow.Work]=p;
+            Skin.Wide(p,workTitle,0);Skin.Wide(p,workStatus,1);
+            progress.Dock=DockStyle.Fill;progress.Margin=new Padding(0,8,0,8);progress.AccessibleName="Drive setup progress";Skin.Wide(p,progress,2);
+            workDetail.Multiline=true;workDetail.ReadOnly=true;workDetail.BorderStyle=BorderStyle.None;workDetail.Dock=DockStyle.Fill;
+            workDetail.BackColor=Color.White;workDetail.ForeColor=Skin.Text;workDetail.Font=new Font("Segoe UI",11F);
+            workDetail.ScrollBars=ScrollBars.Vertical;workDetail.AccessibleName="What to do next";Skin.Wide(p,workDetail,3);
+            logLink.Text="Open setup logs";logLink.Dock=DockStyle.Fill;logLink.LinkColor=Skin.Blue;
+            logLink.TextAlign=ContentAlignment.MiddleLeft;logLink.Visible=false;Skin.Wide(p,logLink,4);
         }
-        void ConfigureButton(Button button,string text) { button.Text=text; button.Dock=DockStyle.Fill; button.Margin=new Padding(3,1,0,1); }
-        static void AddWide(TableLayoutPanel t,Control c,int row) { t.Controls.Add(c,0,row); t.SetColumnSpan(c,2); }
-        Device SelectedDevice { get { return devices.SelectedItem as Device; } }
-        Edition SelectedEdition { get { return editions.SelectedItem as Edition; } }
-        static readonly HashSet<string> ReservedLocalNames=new HashSet<string>(new []{
+
+        void ShowPage(int value) {
+            page=value;host.SuspendLayout();
+            try {host.Controls.Clear();host.Controls.Add(pages[page]);host.AutoScrollPosition=Point.Empty;}
+            finally {host.ResumeLayout(true);}
+            Apply();
+        }
+        void Say(string text) {status.Text=text;tips.SetToolTip(status,text);}
+        void SetBusy(bool on) {busy=on;Apply();}
+        bool HasMode {get{return usb.Checked||spare.Checked;}}
+        void Apply() {
+            for(int i=0;i<stepLabels.Length;i++){
+                int step=Math.Min(page,2);
+                stepLabels[i].BackColor=step==i?Skin.Blue:i<step?Skin.LightBlue:Color.White;
+                stepLabels[i].ForeColor=step==i?Color.White:Skin.Text;
+                stepLabels[i].AccessibleName=(step==i?"Current step: ":i<step?"Completed: ":"")+stepLabels[i].Text;
+            }
+            Skin.Button(next,page==Flow.Review?"Confirm &erase…":page==Flow.Work?(succeeded?"&Done":"Back to &review"):"&Continue",true,page==Flow.Review);
+            browse.Enabled=!busy;refresh.Enabled=!busy;advanced.Enabled=!busy&&HasMode;usb.Enabled=spare.Enabled=!busy;
+            devices.Enabled=!busy&&HasMode&&devices.Items.Count>0;editions.Enabled=!busy&&Device!=null&&editions.Items.Count>0;
+            showDetails.Enabled=!busy&&verifiedPlan!=null; close.Enabled=!busy;
+            back.Visible=page==Flow.Target||page==Flow.Review;back.Enabled=!busy;
+            next.Enabled=page==Flow.Work ? !busy : Flow.CanProceed(page,busy,isoPath!="",Device!=null,Edition!=null,verifiedPlan!=null);
+            if(page==Flow.Target) {
+                var d=Device;
+                targetNote.Text=!HasMode?"Choose a task to see its available drives.":busy?"Checking connected drives…":
+                    d!=null?SkinTargetHint(d):scanFailed?"Drive scan didn’t finish. Use Refresh drives to try again.":
+                    devices.Items.Count==0?(usb.Checked?"No available setup USB. Plug one in and refresh.":"No eligible spare drive was found."):"Protected drives are hidden. No drive is picked automatically.";
+                tips.SetToolTip(targetNote,targetNote.Text);
+                optionBadge.Text=options.Description();
+            }
+        }
+
+        string SkinTargetHint(Device d) {
+            return "Disk "+d.Number.ToString(CultureInfo.InvariantCulture)+"  •  "+Data.Size(d.Bytes)+"  •  The whole drive will be erased.";
+        }
+
+        void ModeChanged() {
+            if(quiet) return;
+            if(!usb.Checked) options.Compatibility=false;
+            verifiedPlan=null; FillDevices(null);Apply();
+        }
+        void FillDevices(string keepKey) {
+            quiet=true;devices.BeginUpdate();
+            try{
+                devices.Items.Clear();int keep=-1;
+                foreach(var d in allDevices) {
+                    if(!HasMode||d.Blocked!=""||d.Usb!=usb.Checked) continue;
+                    if(keepKey!=null&&keepKey==d.Key) keep=devices.Items.Count;
+                    devices.Items.Add(d);
+                }
+                devices.SelectedIndex=keep;
+            } finally {devices.EndUpdate();quiet=false;}
+            FillEditions();
+        }
+        void FillEditions() {
+            int? previous=Edition==null?(int?)null:Edition.Index;
+            quiet=true;editions.BeginUpdate();
+            try{
+                editions.Items.Clear();
+                if(Device==null) return;
+                bool isUsb=Device.Usb;
+                if(isUsb&&isoEditions.Count>0) editions.Items.Add(new Edition(0,"Choose later in Windows Setup"));
+                foreach(var item in isoEditions) editions.Items.Add(item);
+                int keep=-1;
+                for(int i=0;i<editions.Items.Count;i++) if(((Edition)editions.Items[i]).Index==previous) keep=i;
+                editions.SelectedIndex=keep>=0?keep:(isUsb||editions.Items.Count==1?0:-1);
+            } finally{editions.EndUpdate();quiet=false;}
+        }
+        Dictionary<string,object> Request(string action,Device d=null,Edition ed=null,string confirm="",string digest="") {
+            bool config=action=="plan"||action=="run";
+            return new Dictionary<string,object>{{"action",action},{"appPath",Engine.AppPath},{"iso",isoPath},{"number",d==null?-1:d.Number},
+                {"key",d==null?"":d.Key},{"index",ed==null?0:ed.Index},{"confirmation",confirm},{"digest",digest},
+                {"skipTpm",config&&d!=null&&d.Usb&&options.Compatibility},{"localName",config?options.LocalName:""},
+                {"localPassword",config?options.Password:""},{"expectedSha256",config?options.Checksum:""}};
+        }
+        void Phase(string text,int percent){
+            if(IsDisposed||!IsHandleCreated)return;
+            try{BeginInvoke(new Action(()=>{if(!busy)return;if(page==Flow.Work) WorkProgress(text,percent);else Say(text);}));}
+            catch(InvalidOperationException){}
+        }
+        void WorkProgress(string text,int percent){
+            workStatus.Text=text; tips.SetToolTip(workStatus,text);
+            progress.Style=percent<0?ProgressBarStyle.Marquee:ProgressBarStyle.Continuous;
+            if(percent>=0)progress.Value=Math.Min(100,Math.Max(0,percent));
+        }
+        void SetLogs(string path) {logPath=path;logLink.Visible=path!="";}
+        string ErrorMessage(Exception ex) {
+            var worker=ex as WorkerError;if(worker!=null&&worker.LogPath!="")SetLogs(worker.LogPath);
+            string t=ex.Message;
+            return options.Password!=""?t.Replace(options.Password,"[password hidden]"):t;
+        }
+        async Task BrowseIso() {
+            if(busy)return;
+            using(var dlg=new OpenFileDialog{Title="Choose a Windows 11 ISO",Filter="Windows ISO (*.iso)|*.iso",CheckFileExists=true,Multiselect=false,RestoreDirectory=true}){
+                string downloads=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads");
+                if(Directory.Exists(downloads))dlg.InitialDirectory=downloads;
+                if(dlg.ShowDialog(this)!=DialogResult.OK)return;
+                isoPath=dlg.FileName;source.Text=isoPath;options.Checksum="";isoEditions.Clear();allDevices.Clear();verifiedPlan=null;
+                FillDevices(null);
+                SetBusy(true);Say("Checking the Windows file…");
+                try{
+                    var answer=await Engine.Request(Request("inspect"),Phase);
+                    isoBuild=Data.S(answer,"version");
+                    foreach(var x in Data.Rows(answer,"editions"))isoEditions.Add(new Edition(Data.I(x,"index"),Data.S(x,"name")));
+                    if(isoEditions.Count==0)throw new InvalidOperationException("No compatible Windows 11 editions were found in that file.");
+                    info.Text="Windows 11 image recognised  •  "+isoEditions.Count.ToString(CultureInfo.InvariantCulture)+(isoEditions.Count==1?" edition":" editions");
+                    Say("File ready. Continue to choose a drive.");
+                }catch(Exception ex){
+                    isoPath="";source.Text="No usable file selected";
+                    info.Text="Choose a Windows 11 x64 ISO and try again.";Say("The file could not be opened.");
+                    MessageBox.Show(this,ErrorMessage(ex),"Check the Windows file",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                }finally{SetBusy(false);}
+            }
+        }
+        async Task RefreshDrives(bool preserve) {
+            if(busy)return;
+            string keep=preserve&&Device!=null?Device.Key:null;
+            SetBusy(true);Say("Finding safe destination choices…");scanFailed=false;
+            try{
+                var answer=await Engine.Request(Request("devices"),Phase);
+                allDevices.Clear();foreach(var x in Data.Rows(answer,"devices"))allDevices.Add(new Device(x));
+                FillDevices(keep);Say("Nothing has been erased.");
+            }catch(Exception ex){
+                scanFailed=true;allDevices.Clear();FillDevices(null);Say("Drive check failed.");
+                MessageBox.Show(this,ErrorMessage(ex),"Drive scan did not finish",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            }finally{SetBusy(false);}
+        }
+        void EditOptions(){
+            using(var dialog=new OptionsWindow(options,usb.Checked)) if(dialog.ShowDialog(this)==DialogResult.OK){
+                options.ClearSecret();options=dialog.Result;verifiedPlan=null;Apply();
+            }
+        }
+        async Task Advance(){
+            if(!next.Enabled||busy)return;
+            if(page==Flow.Image){
+                ShowPage(Flow.Target);
+                await RefreshDrives(true);
+            }else if(page==Flow.Target){
+                await VerifyReview();
+            }else if(page==Flow.Review){
+                await Run();
+            }else if(succeeded){
+                Close();
+            }else{
+                await VerifyReview();
+            }
+        }
+        void GoBack(){
+            if(busy)return;
+            verifiedPlan=null;
+            if(page==Flow.Review)ShowPage(Flow.Target);
+            else if(page==Flow.Target)ShowPage(Flow.Image);
+            Say("Nothing will be written without your confirmation.");
+        }
+        async Task VerifyReview(){
+            var d=Device;var ed=Edition;
+            if(d==null||ed==null||isoPath==""){ShowPage(Flow.Target);Say("Choose a drive and Windows edition.");return;}
+            verifiedPlan=null;
+            reviewAction.Text=d.Usb?"  Create a Windows setup USB":"  Install Windows on this spare drive";
+            reviewDrive.Text=d.Title+"  •  "+Data.Size(d.Bytes)+"  •  Disk "+d.Number.ToString(CultureInfo.InvariantCulture);
+            reviewImage.Text="File: "+Path.GetFileName(isoPath)+(isoBuild==""?"":"  •  Build "+isoBuild);
+            reviewEdition.Text="Edition: "+ed.Name;
+            reviewState.Text="Checking the drive and file. This does not erase anything.";
+            ShowPage(Flow.Review);SetBusy(true);Say("Checking before erasing…");
+            try{
+                verifiedPlan=await Engine.Request(Request("plan",d,ed),Phase);
+                reviewDrive.Text=Data.S(verifiedPlan,"model")+"  •  "+Data.Size(Data.L(verifiedPlan,"bytes"))+"  •  Disk "+Data.I(verifiedPlan,"number").ToString(CultureInfo.InvariantCulture);
+                reviewEdition.Text="Edition: "+Data.S(verifiedPlan,"edition");
+                reviewState.Text="Checked. Back up the destination before continuing.";
+                Say("No data has been erased.");
+            }catch(Exception ex){
+                reviewState.Text="Could not verify this choice. Go back and check the drive.";
+                Say("No data was changed.");
+                MessageBox.Show(this,ErrorMessage(ex),"Cannot prepare this drive",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            }finally{SetBusy(false);}
+        }
+        async Task Run(){
+            var d=Device;var ed=Edition;var plan=verifiedPlan;
+            if(d==null||ed==null||plan==null)return;
+            string confirmation;
+            using(var confirm=new ConfirmWindow(plan,isoPath,false)){
+                if(confirm.ShowDialog(this)!=DialogResult.OK)return;
+                confirmation=confirm.Confirmation;
+            }
+            if(!Flow.CorrectErase(confirmation,d.Number))return;
+            succeeded=false;SetLogs("");workTitle.Text=d.Usb?"Preparing your setup USB":"Installing Windows on the spare drive";
+            workDetail.Text="Keep the selected drive connected. You can close this app when it finishes.";
+            ShowPage(Flow.Work);SetBusy(true);WorkProgress("Rechecking the exact destination…",-1);
+            Say("Drive setup in progress.");
+            try{
+                var result=await Engine.Request(Request("run",d,ed,confirmation,Data.S(plan,"digest")),Phase);
+                succeeded=true;workTitle.Text=Data.S(result,"message");
+                WorkProgress("Finished checking the written files.",100);SetLogs(Data.S(result,"log"));
+                string warning=Data.S(result,"warning");
+                workDetail.Text=Data.S(result,"detail")+(warning==""?"":"\r\n\r\n"+warning);
+                Say("Ready for your next step.");
+                FillDevices(null);
+            }catch(Exception ex){
+                workTitle.Text="Setup stopped";
+                WorkProgress("The drive may have changed. Review the error below.",0);
+                workDetail.Text=ErrorMessage(ex);Say("Check the destination before trying again.");
+            }finally{
+                if(options.LocalName!=""){options.LocalName="";options.ClearSecret();}
+                verifiedPlan=null;SetBusy(false);
+            }
+        }
+    }
+    sealed class Options {
+        internal string Checksum="",LocalName="",Password="";
+        internal bool Compatibility;
+        internal void ClearSecret(){Password="";}
+        internal string Description(){
+            var a=new List<string>();
+            if(LocalName!="")a.Add("Local account");
+            if(Compatibility)a.Add("USB compatibility");
+            if(Checksum!="")a.Add("ISO checksum");
+            return a.Count==0?"Standard setup options":String.Join("  •  ",a);
+        }
+    }
+
+    sealed class OptionsWindow : Form {
+        readonly TextBox name=new TextBox(), secret=new TextBox(), repeat=new TextBox(), hash=new TextBox();
+        readonly CheckBox local=new CheckBox(), oldPc=new CheckBox();
+        readonly TableLayoutPanel content;
+        readonly Label guidance=Skin.Label("",9,false,Skin.Text), error=Skin.Label("",9,false,Skin.Red);
+        readonly Button apply=new Button();
+        readonly Control[] fields=new Control[6];
+        internal Options Result {get;private set;}
+        static readonly HashSet<string> Reserved=new HashSet<string>(new []{
             "Administrator","Administrators","Guest","Guests","DefaultAccount","WDAGUtilityAccount","defaultuser0","SYSTEM","Users","None","Everyone","LocalService","NetworkService","Support_388945a0","Default","Public"
         },StringComparer.OrdinalIgnoreCase);
 
-        void ClearPasswords() { password.Clear(); passwordAgain.Clear(); }
-        void ShowAccountFields(bool expanded) {
-            if(accountExpanded==expanded) return;
-            accountExpanded=expanded;
-            optionsLayout.SuspendLayout();
-            try {
-                for(int i=0;i<accountRowHeights.Length;i++) {
-                    var row=i+16;
-                    accountFields[i].Visible=expanded;
-                    // Re-expanding rows uses the current monitor DPI, including after window moves.
-                    optionsLayout.RowStyles[row].Height=expanded?accountRowHeights[i]*(optionsLayout.DeviceDpi/96f):0;
-                }
-            } finally { optionsLayout.ResumeLayout(true); }
+        internal OptionsWindow(Options prior,bool usb) {
+            Text="Setup options";Font=new Font("Segoe UI",10F);AutoScaleMode=AutoScaleMode.Dpi;
+            ClientSize=new Size(554,585);MinimumSize=new Size(496,456);StartPosition=FormStartPosition.CenterParent;
+            ShowInTaskbar=false;MinimizeBox=false;MaximizeBox=false;BackColor=Skin.Surface;
+            var frame=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Padding=new Padding(13),BackColor=Skin.Surface};
+            frame.RowStyles.Add(new RowStyle(SizeType.Percent,100));frame.RowStyles.Add(new RowStyle(SizeType.Absolute,50));frame.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            Controls.Add(frame);
+            var scroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=Color.White,Margin=new Padding(0)};
+            frame.Controls.Add(scroll,0,0);
+            content=Skin.Rows(39,31,24,30,23,26,35,41,0,0,0,0,0,0,37);
+            scroll.Controls.Add(content);
+            Skin.Wide(content,Skin.Label("More setup options",19,true),0);
+            Skin.Wide(content,Skin.Label("Leave these off for a standard installation.",10,false,Skin.Text),1);
+            Skin.Wide(content,Skin.Label("ISO checksum (optional)",10,true),2);
+            Skin.Field(hash,"ISO checksum");hash.MaxLength=64;hash.Text=prior.Checksum;Skin.Wide(content,hash,3);
+            Skin.Wide(content,Skin.Label("Use only a SHA-256 from a trusted source.",9,false,Skin.Text),4);
+            oldPc.Text="Skip the TPM check on the setup USB"; oldPc.Dock=DockStyle.Fill;oldPc.Margin=new Padding(0);
+            oldPc.Enabled=usb;oldPc.Checked=usb&&prior.Compatibility;Skin.Wide(content,oldPc,5);
+            Skin.Wide(content,Skin.Label(usb?"Uses a modified setup USB. Unsupported PCs may not receive updates.":"Only available when creating a setup USB.",9,false,Skin.Text),6);
+            local.Text="Prepare an offline local administrator";local.CheckAlign=ContentAlignment.MiddleLeft;local.Dock=DockStyle.Fill;local.Margin=new Padding(0);
+            local.Checked=prior.LocalName!="";Skin.Wide(content,local,7);
+            name.Text=prior.LocalName;secret.Text=repeat.Text=prior.Password; name.MaxLength=20;secret.MaxLength=repeat.MaxLength=64;
+            Skin.Field(name,"Local account name");Skin.Field(secret,"Temporary local password",true);Skin.Field(repeat,"Confirm temporary local password",true);
+            fields[0]=Skin.Label("Local account name",10,true);fields[1]=name;fields[2]=Skin.Label("Temporary password",10,true);
+            fields[3]=secret;fields[4]=Skin.Label("Repeat password",10,true);fields[5]=repeat;
+            for(int i=0;i<fields.Length;i++)Skin.Wide(content,fields[i],8+i);
+            // A wrapping note is kept separate from ordinary local option errors.
+            guidance.Text=usb?"Keep the USB private. Change the temporary password and remove the answer file after setup.":
+                "You still need this password at first sign-in. Change it immediately after setup.";
+            Skin.Wide(content,guidance,14);
+
+            var footer=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=4,RowCount=1,Padding=new Padding(0,4,0,0),Margin=new Padding(0)};
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,82));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,111));footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,6));
+            footer.RowStyles.Add(new RowStyle(SizeType.Percent,100));footer.Controls.Add(error,0,0);
+            var cancel=new Button{DialogResult=DialogResult.Cancel};
+            Skin.Button(cancel,"Cancel");footer.Controls.Add(cancel,1,0);Skin.Button(apply,"&Apply",true);footer.Controls.Add(apply,2,0);
+            frame.Controls.Add(footer,0,1);CancelButton=cancel;
+            apply.Click+=(s,e)=>{if(Problem()==""){Result=new Options {Checksum=hash.Text.Trim(),Compatibility=oldPc.Enabled&&oldPc.Checked,
+                LocalName=local.Checked?name.Text.Trim():"",Password=local.Checked?secret.Text:""};DialogResult=DialogResult.OK;Close();}};
+            local.CheckedChanged+=(s,e)=>{if(!local.Checked){name.Clear();secret.Clear();repeat.Clear();}UpdateFields();};
+            oldPc.CheckedChanged+=(s,e)=>UpdateFields();
+            foreach(TextBox field in new[]{name,secret,repeat,hash})field.TextChanged+=(s,e)=>UpdateFields();
+            FormClosed+=(s,e)=>{secret.Clear();repeat.Clear();};
+            Shown+=(s,e)=>UpdateFields();UpdateFields();
         }
-        string OptionsError() {
-            string hash=checksum.Text.Trim();
-            if(hash!="" && !Regex.IsMatch(hash,@"\A[0-9A-Fa-f]{64}\z")) return "The expected ISO SHA-256 must be exactly 64 hex digits.";
-            if(!offlineAccount.Checked) return "";
-            string name=localName.Text.Trim();
-            if(!Regex.IsMatch(name,@"\A[A-Za-z0-9][A-Za-z0-9._-]{0,19}\z") || name.EndsWith(".",StringComparison.Ordinal) || ReservedLocalNames.Contains(name))
-                return "Enter a non-reserved account name (1–20 letters, digits, dots, underscores or hyphens).";
-            string secret=password.Text;
-            int kinds=(Regex.IsMatch(secret,"[A-Z]")?1:0)+(Regex.IsMatch(secret,"[a-z]")?1:0)+(Regex.IsMatch(secret,"[0-9]")?1:0)+(Regex.IsMatch(secret,@"[^A-Za-z0-9 ]")?1:0);
-            if(secret.Length<12 || secret.Length>64 || kinds<3 || !Regex.IsMatch(secret,@"\A[ -~]+\z") || NotDistinct(secret,name))
-                return "Use 12–64 printable characters and three of: uppercase, lowercase, number, symbol. Do not include the account name.";
-            if(!String.Equals(secret,passwordAgain.Text,StringComparison.Ordinal)) return "The temporary passwords do not match.";
+        string Problem(){
+            if(hash.Text.Trim()!=""&&!Regex.IsMatch(hash.Text.Trim(),@"\A[0-9a-fA-F]{64}\z"))return "Checksum must be 64 hex digits.";
+            if(!local.Checked)return "";
+            string n=name.Text.Trim(),p=secret.Text;
+            if(!Regex.IsMatch(n,@"\A[A-Za-z0-9][A-Za-z0-9._-]{0,19}\z")||n.EndsWith(".",StringComparison.Ordinal)||Reserved.Contains(n))
+                return "Enter a valid local account name.";
+            int kinds=(Regex.IsMatch(p,"[A-Z]")?1:0)+(Regex.IsMatch(p,"[a-z]")?1:0)+(Regex.IsMatch(p,"[0-9]")?1:0)+(Regex.IsMatch(p,@"[^A-Za-z0-9 ]")?1:0);
+            if(p.Length<12||p.Length>64||kinds<3||!Regex.IsMatch(p,@"\A[ -~]+\z")||(n.Length>=3&&p.IndexOf(n,StringComparison.OrdinalIgnoreCase)>=0))
+                return "Use 12–64 characters and 3 types of characters.";
+            if(!String.Equals(p,repeat.Text,StringComparison.Ordinal))return "The passwords do not match.";
             return "";
         }
-        static bool NotDistinct(string secret,string name) {
-            return name.Length>=3 && secret.IndexOf(name,StringComparison.OrdinalIgnoreCase)>=0;
-        }
-        void UpdateControls() {
-            if(refreshingOptions) return;
-            refreshingOptions=true;
+        void UpdateFields(){
+            content.SuspendLayout();
             try {
-                var d=SelectedDevice;
-                bool target=d!=null && d.Blocked=="";
-                bool usb=target && d.Usb;
-                if(!usb && compatibility.Checked) compatibility.Checked=false;
-                compatibility.Enabled=!busy && usb;
-                offlineAccount.Enabled=!busy;
-                ShowAccountFields(offlineAccount.Checked);
-                localName.Enabled=password.Enabled=passwordAgain.Enabled=!busy && offlineAccount.Checked;
-                checksum.Enabled=!busy;
-                browse.Enabled=!busy; refresh.Enabled=!busy; devices.Enabled=!busy; close.Enabled=!busy;
-                editions.Enabled=!busy && allEditions.Count>0;
-                string error=OptionsError();
-                preview.Enabled=start.Enabled=!busy && target && SelectedEdition!=null && isoPath.Length>0 && error=="";
-                optionValidation.Text=error;
-                if(d==null) {
-                    helper.Text="Select the USB or internal drive you intend to erase.";
-                    mode.Text="USB creates bootable setup media. A spare internal drive receives Windows.";
-                } else {
-                    helper.Text=d.Blocked!=""?d.Blocked:"Serial: "+(d.Serial!=""?d.Serial:"device identity verified")+"   |   Entire physical disk selected";
-                    mode.Text=d.Usb?"Bootable setup USB  •  GPT / UEFI  •  FAT32":"Direct installation to spare drive  •  GPT / UEFI  •  NTFS";
+                for(int i=0;i<fields.Length;i++){
+                    fields[i].Visible=local.Checked;
+                    content.RowStyles[i+8].Height=local.Checked?(i%2==0?22:34)*(content.DeviceDpi/96f):0;
                 }
-                optionNote.Text=compatibility.Checked?"This target may be unsupported; updates are not guaranteed. No changes to the running PC.":"Use standard checks. The optional compatibility step is available only for a setup USB.";
-                accountNote.Text=!offlineAccount.Checked?"Default Windows setup. Select offline setup only for a fresh Windows installation.":
-                    usb?"The USB answer file contains a recoverable password. Keep the USB private; remove the file after setup and change the temporary password.":
-                    "This sets up a local administrator. Keep the destination drive private until first boot; sign in once with your temporary password, then change it.";
-                helpTips.SetToolTip(helper,helper.Text);
-                helpTips.SetToolTip(mode,mode.Text);
-                helpTips.SetToolTip(accountNote,accountNote.Text);
-                helpTips.SetToolTip(optionValidation,optionValidation.Text);
-            } finally { refreshingOptions=false; }
-        }
-        void PopulateEditions() {
-            int? oldIndex=SelectedEdition==null?(int?)null:SelectedEdition.Index;
-            var d=SelectedDevice;
-            editions.BeginUpdate();
-            editions.Items.Clear();
-            if(d!=null && d.Usb && allEditions.Count>0) editions.Items.Add(new Edition(0,"All editions (choose later in Windows Setup)"));
-            foreach(var x in allEditions) editions.Items.Add(x);
-            if(editions.Items.Count==0) editions.SelectedIndex=-1;
-            else {
-                int keep=-1;
-                for(int i=0;i<editions.Items.Count;i++) if(((Edition)editions.Items[i]).Index==oldIndex) keep=i;
-                editions.SelectedIndex=keep>=0?keep:(d!=null && d.Usb?0:editions.Items.Count==1?0:-1);
-            }
-            editions.EndUpdate();
-        }
-        Dictionary<string,object> Request(string action,int? number=null,string key="",int index=0,string confirmation="",string digest="") {
-            bool configure=action=="plan" || action=="run";
-            var device=SelectedDevice;
-            return new Dictionary<string,object>{{"action",action},{"appPath",Engine.AppPath},{"iso",isoPath},
-                {"number",number??-1},{"key",key},{"index",index},{"confirmation",confirmation},{"digest",digest},
-                {"skipTpm", configure && device!=null && device.Usb && compatibility.Checked},
-                {"localName", configure && offlineAccount.Checked?localName.Text.Trim():""},
-                {"localPassword", configure && offlineAccount.Checked?password.Text:""},
-                {"expectedSha256", configure?checksum.Text.Trim():""}};
-        }
-        void Phase(string text,int percent) {
-            if(IsDisposed || !IsHandleCreated) return;
-            try { BeginInvoke(new Action(() => { if(busy) SetProgress(text,percent); })); }
-            catch(InvalidOperationException) { }
-        }
-        void SetProgress(string text,int pct) {
-            message.Text=text;
-            helpTips.SetToolTip(message,text);
-            bar.Style=pct<0 ? ProgressBarStyle.Marquee:ProgressBarStyle.Continuous;
-            if(pct>=0) bar.Value=Math.Max(0,Math.Min(100,pct));
-            progressValue.Text=pct<0?"":bar.Value.ToString(CultureInfo.CurrentCulture)+"%";
-        }
-        void SetBusy(bool value) { busy=value; UpdateControls(); }
-        void Logs(string path) {
-            logPath=path;
-            logLink.Visible=!String.IsNullOrEmpty(path);
-        }
-        void Error(Exception e) {
-            var w=e as WorkerError;
-            if(w!=null && w.LogPath!="") Logs(w.LogPath);
-            SetProgress("Stopped. Review the message before trying again.",0);
-            string messageText=e.Message;
-            if(password.Text!="") messageText=messageText.Replace(password.Text,"[password hidden]");
-            MessageBox.Show(this,messageText,"Drive Setup",MessageBoxButtons.OK,MessageBoxIcon.Warning);
-        }
-        async Task RefreshDevices(bool keep) {
-            if(busy) return;
-            SetBusy(true); SetProgress("Detecting physical drives…",-1);
-            var old=keep?SelectedDevice:null;
-            try {
-                var res=await Engine.Request(Request("devices"),Phase);
-                quiet=true; devices.BeginUpdate(); devices.Items.Clear();
-                int select=-1, eligible=0;
-                foreach(var row in Data.Rows(res,"devices")) {
-                    var d=new Device(row);
-                    if(d.Blocked=="") eligible++;
-                    if(old!=null && old.Key==d.Key) select=devices.Items.Count;
-                    devices.Items.Add(d);
-                }
-                devices.SelectedIndex=select; devices.EndUpdate(); quiet=false; PopulateEditions();
-                SetProgress(eligible>0 ? eligible+" eligible target"+(eligible==1?"":"s")+". Choose a device and ISO." : "No eligible targets. Check the locked devices or plug in a spare.",0);
-            } catch(Exception ex) { quiet=false; Error(ex); }
-            finally { SetBusy(false); }
-        }
-        async Task BrowseIso() {
-            if(busy) return;
-            using(var dlg=new OpenFileDialog { Title="Select Windows 11 ISO", Filter="Windows ISO (*.iso)|*.iso", CheckFileExists=true, Multiselect=false, RestoreDirectory=true }) {
-                string initial=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads");
-                if(Directory.Exists(initial)) dlg.InitialDirectory=initial;
-                if(dlg.ShowDialog(this)!=DialogResult.OK) return;
-                SetBusy(true); SetProgress("Reading editions in the ISO…",-1);
-                isoPath=dlg.FileName; source.Text=isoPath; checksum.Clear(); allEditions.Clear(); PopulateEditions();
-                try {
-                    var res=await Engine.Request(Request("inspect"),Phase);
-                    isoVersion.Text="Windows 11 x64  •  build "+Data.S(res,"version");
-                    foreach(var row in Data.Rows(res,"editions")) allEditions.Add(new Edition(Data.I(row,"index"),Data.S(row,"name")));
-                    PopulateEditions(); SetProgress("ISO loaded. Review the selected drive and edition.",0);
-                } catch(Exception ex) {
-                    isoPath=""; source.Text="No usable Windows ISO selected"; isoVersion.Text="Choose an unmodified Windows 11 x64 ISO."; Error(ex);
-                } finally { SetBusy(false); }
-            }
-            if(isoPath.Length>0) await RefreshDevices(true);
-        }
-        async Task Review(bool install) {
-            var d=SelectedDevice; var ed=SelectedEdition;
-            if(busy || d==null || ed==null || isoPath=="" || d.Blocked!="" || OptionsError()!="") return;
-            SetBusy(true); SetProgress("Verifying the drive, ISO, edition and setup options…",-1);
-            bool attemptedWrite=false;
-            try {
-                var plan=await Engine.Request(Request("plan",d.Number,d.Key,ed.Index),Phase);
-                using(var dialog=new ReviewWindow(plan,install,isoPath)) {
-                    SetProgress("Plan verified. No data has been erased.",0);
-                    if(dialog.ShowDialog(this)!=DialogResult.OK || !install) return;
-                    attemptedWrite=true;
-                    SetProgress("Rechecking your selected drive before writing…",-1);
-                    var result=await Engine.Request(Request("run",d.Number,d.Key,ed.Index,dialog.Confirmation,Data.S(plan,"digest")),Phase);
-                    Logs(Data.S(result,"log"));
-                    SetProgress(Data.S(result,"message"),100);
-                    details.Text=Data.S(result,"detail");
-                    helpTips.SetToolTip(details,details.Text);
-                    string caution=Data.S(result,"warning");
-                    MessageBox.Show(this,details.Text+(caution==""?"":"\n\n"+caution),message.Text,MessageBoxButtons.OK,caution==""?MessageBoxIcon.Information:MessageBoxIcon.Warning);
-                    devices.SelectedIndex=-1;
-                }
-            } catch(Exception ex) { Error(ex); }
-            finally { if(attemptedWrite) ClearPasswords(); SetBusy(false); }
+                guidance.Visible=local.Checked;content.RowStyles[14].Height=local.Checked?36*(content.DeviceDpi/96f):0;
+            }finally{content.ResumeLayout(true);}
+            string problem=Problem();error.Text=problem;apply.Enabled=problem=="";
         }
     }
 
-    sealed class ReviewWindow : Form {
+    sealed class ConfirmWindow : Form {
         readonly TextBox input=new TextBox();
-        readonly Button execute=new Button();
-        internal string Confirmation { get { return input.Text; } }
-        internal ReviewWindow(Dictionary<string,object> plan,bool destructive,string isoPath) {
-            Text=destructive?"Confirm erase":"Review installation plan";
-            Font=new Font("Segoe UI",9F);
-            AutoScaleMode=AutoScaleMode.Dpi;
-            ClientSize=new Size(635,530);
-            MinimumSize=new Size(475,400);
-            StartPosition=FormStartPosition.CenterParent; ShowInTaskbar=false;
-            MaximizeBox=false; MinimizeBox=false;
-            var body=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(15) };
-            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute,40));
-            body.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute,29));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute,33));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute,42));
-            Controls.Add(body);
-            var headline=new Label { Text=destructive?"All data on this drive will be erased":"Nothing has been erased",
-                Font=new Font("Segoe UI",13F,FontStyle.Bold), ForeColor=destructive?Color.DarkRed:Color.FromArgb(19,62,104),Dock=DockStyle.Fill };
-            body.Controls.Add(headline,0,0);
+        internal string Confirmation {get{return input.Text;}}
+        internal ConfirmWindow(Dictionary<string,object> plan,string iso,bool readOnly) {
             int n=Data.I(plan,"number");
-            var summary=new StringBuilder();
-            summary.AppendLine("Disk "+n+"  |  "+Data.S(plan,"model")+"  |  "+Data.Size(Data.L(plan,"bytes")));
-            if(Data.S(plan,"serial")!="") summary.AppendLine("Serial: "+Data.S(plan,"serial"));
-            summary.AppendLine(Data.S(plan,"mode"));
-            summary.AppendLine("ISO: "+isoPath);
-            summary.AppendLine("Edition: "+Data.S(plan,"edition"));
-            string check=Data.S(plan,"compatibility");
-            string account=Data.S(plan,"localAccount");
-            string hash=Data.S(plan,"isoSha256");
-            summary.AppendLine("Compatibility: "+(check==""?"Standard Windows Setup checks":check));
-            if(check.IndexOf("bypass",StringComparison.OrdinalIgnoreCase)>=0)
-                summary.AppendLine("Windows on unsupported hardware is not guaranteed support or updates.");
-            summary.AppendLine("Account setup: "+(account==""?"Windows defaults":account+" (local; temporary password needed for first sign-in)"));
-            summary.AppendLine("ISO SHA-256: "+(hash==""?"Not compared":hash));
-            if(account!="" && String.Equals(Data.S(plan,"usb"),"true",StringComparison.OrdinalIgnoreCase))
-                summary.AppendLine("Protect this USB: setup media contains a recoverable temporary password. Remove the answer file after use.");
-            summary.AppendLine(); summary.AppendLine("Existing partitions:");
-            bool something=false;
-            foreach(var row in Data.Rows(plan,"partitions")) {
-                string letter=Data.S(row,"letter").Trim('\0');
-                summary.AppendLine("    "+Data.I(row,"number")+".  "+(letter==""?"No drive letter":letter+":")+"  |  "+Data.S(row,"type")+"  |  "+Data.Size(Data.L(row,"bytes")));
-                something=true;
+            Text=readOnly?"Destination details":"Erase the selected drive?";
+            Font=new Font("Segoe UI",10F);AutoScaleMode=AutoScaleMode.Dpi;
+            ClientSize=readOnly?new Size(590,485):new Size(590,305);MinimumSize=readOnly?new Size(475,390):new Size(475,290);
+            StartPosition=FormStartPosition.CenterParent;MaximizeBox=false;MinimizeBox=false;ShowInTaskbar=false;
+            BackColor=Skin.Surface;
+            var layout=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=1,RowCount=6,Padding=new Padding(19),Margin=new Padding(0)};
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,41));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,43));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,readOnly?0:26));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,readOnly?0:36));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,45));
+            Controls.Add(layout);
+            layout.Controls.Add(Skin.Label(readOnly?"What will be written":"Everything on this drive will be erased",16,true,readOnly?Skin.Ink:Skin.Red),0,0);
+            var target=Skin.Label("Disk "+n.ToString(CultureInfo.InvariantCulture)+"  •  "+Data.S(plan,"model")+"  •  "+Data.Size(Data.L(plan,"bytes")),11,true);
+            target.BackColor=readOnly?Skin.LightBlue:Skin.PaleRed;target.Padding=new Padding(8,0,0,0);layout.Controls.Add(target,0,1);
+            string phrase=Flow.ErasePhrase(n);
+            if(readOnly){
+                var details=new TextBox{Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,BackColor=Color.White,ScrollBars=ScrollBars.Vertical,AccessibleName="Verified destination details",Margin=new Padding(0,9,0,5)};
+                var s=new StringBuilder();
+                s.AppendLine(Data.S(plan,"mode"));s.AppendLine("File: "+iso);
+                s.AppendLine("Edition: "+Data.S(plan,"edition"));
+                string serial=Data.S(plan,"serial"),account=Data.S(plan,"localAccount"),hash=Data.S(plan,"isoSha256"),check=Data.S(plan,"compatibility");
+                if(serial!="")s.AppendLine("Drive serial: "+serial);
+                s.AppendLine("Compatibility: "+(check==""?"Standard Windows Setup":check));
+                s.AppendLine("Account setup: "+(account==""?"Windows defaults":"Local account "+account+"; temporary password required at first sign-in"));
+                if(hash!="")s.AppendLine("ISO SHA-256: "+hash);
+                if(account!=""&&String.Equals(Data.S(plan,"usb"),"true",StringComparison.OrdinalIgnoreCase))
+                    s.AppendLine("Keep this USB private. The answer file contains a recoverable temporary password.");
+                s.AppendLine();s.AppendLine("Existing partitions:");
+                bool any=false;
+                foreach(var row in Data.Rows(plan,"partitions")){
+                    string letter=Data.S(row,"letter").Trim('\0');
+                    s.AppendLine(" • "+(letter==""?"No drive letter":letter+":")+"  |  "+Data.S(row,"type")+"  |  "+Data.Size(Data.L(row,"bytes")));any=true;
+                }
+                if(!any)s.AppendLine(" None");
+                details.Text=s.ToString();layout.Controls.Add(details,0,2);
+            }else{
+                layout.Controls.Add(Skin.Label("Check the disk number and back up anything you want to keep.",10,false,Skin.Text),0,2);
+                layout.Controls.Add(Skin.Label("Type "+phrase+" to continue.",10,true),0,3);
+                Skin.Field(input,"Type "+phrase+" to approve erasing this drive");layout.Controls.Add(input,0,4);
             }
-            if(!something) summary.AppendLine("    None");
-            var info=new TextBox {Text=summary.ToString(),Multiline=true,ReadOnly=true,BackColor=Color.White,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,AccessibleName="Verified target disk, Windows setup options, and current partitions"};
-            body.Controls.Add(info,0,1);
-            string required="ERASE DISK "+n;
-            var prompt=new Label { Text=destructive?"Back up this disk. To continue, type: "+required:"Close this preview to return without writing.",TextAlign=ContentAlignment.BottomLeft,Dock=DockStyle.Fill };
-            body.Controls.Add(prompt,0,2);
-            input.Dock=DockStyle.Fill; input.AccessibleName="Type "+required+" to approve erasing the selected drive"; input.Visible=destructive; input.Margin=new Padding(0,4,0,0); body.Controls.Add(input,0,3);
-            var buttons=new FlowLayoutPanel { FlowDirection=FlowDirection.RightToLeft,Dock=DockStyle.Fill,Margin=new Padding(0),WrapContents=false };
-            var cancel=new Button { Text=destructive?"Cancel":"Close",Width=88,Height=30,DialogResult=DialogResult.Cancel,Margin=new Padding(5,7,0,0) };
-            buttons.Controls.Add(cancel);
-            CancelButton=cancel;
-            execute.Text="Erase and start"; execute.Width=123; execute.Height=30; execute.Margin=new Padding(5,7,0,0); execute.Enabled=false;
-            if(destructive) {
-                buttons.Controls.Add(execute);
-                input.TextChanged += (s,e) => execute.Enabled=String.Equals(input.Text,required,StringComparison.Ordinal);
-                execute.Click += (s,e) => { if(String.Equals(input.Text,required,StringComparison.Ordinal)) { DialogResult=DialogResult.OK; Close(); } };
+            var footer=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,RowCount=1,Margin=new Padding(0)};
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,99));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,readOnly?0:153));footer.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            var cancel=new Button{DialogResult=DialogResult.Cancel};
+            Skin.Button(cancel,readOnly?"Close":"Cancel");footer.Controls.Add(cancel,1,0);CancelButton=cancel;
+            if(!readOnly){
+                var go=new Button();Skin.Button(go,"Erase and start",true,true);go.Enabled=false;
+                footer.Controls.Add(go,2,0);
+                input.TextChanged+=(s,e)=>go.Enabled=Flow.CorrectErase(input.Text,n);
+                go.Click+=(s,e)=>{if(Flow.CorrectErase(input.Text,n)){DialogResult=DialogResult.OK;Close();}};
             }
-            body.Controls.Add(buttons,0,4);
-            Shown += (s,e) => { if(destructive) input.Focus(); else cancel.Focus(); };
+            layout.Controls.Add(footer,0,5);Shown+=(s,e)=>{if(readOnly)cancel.Focus();else input.Focus();};
         }
     }
 }
-

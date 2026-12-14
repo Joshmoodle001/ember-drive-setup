@@ -1,27 +1,44 @@
 <!doctype html>
 <html lang="en">
-<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="A portable Windows 11 drive setup tool. Bootable USB media or a direct spare-drive install. Offline, x64, UEFI.">
-<title>Drive Setup for Windows 11 · 2.1 Preview</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Drive Setup — Guided Windows 11 installer</title>
 <style>
-:root{color-scheme:dark;--bg:#111925;--panel:#192536;--ink:#edf4ff;--soft:#becee1;--blue:#a6d4ff;--line:#3b4d64;--warn:#ffe1a2}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}main{width:min(960px,100% - 40px);margin:auto;padding:56px 0 40px}header{max-width:690px}h1,h2,p{margin:0}h1{font-size:clamp(2.4rem,6.8vw,4.7rem);line-height:1.02;letter-spacing:-.05em;margin:14px 0}h2{font-size:1.14rem;margin-bottom:7px}strong{color:var(--ink)}a{color:var(--blue);text-underline-offset:3px}a:focus-visible{outline:3px solid var(--warn);outline-offset:5px;border-radius:3px}.pill{display:inline-block;padding:3px 11px;border:1px solid var(--line);border-radius:99px;color:var(--blue);font-size:.83rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase}.lede{color:var(--soft);font-size:1.14rem;max-width:59ch}.warn{color:var(--warn);border-inline-start:4px solid #d4a14b;padding:.65em .95em;background:#2c2824;margin:22px 0 20px;border-radius:0 8px 8px 0;max-width:65ch}.actions{display:flex;gap:10px 20px;align-items:center;flex-wrap:wrap;margin:0 0 15px}.download{color:#111925;background:var(--blue);padding:9px 16px;border-radius:8px;text-decoration:none;font-weight:720}.meta{color:var(--soft);font-size:.94rem}.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:14px;margin:28px 0}.tiles article{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:15px 17px}.tiles p{color:var(--soft)}footer{border-top:1px solid var(--line);padding-top:17px;color:var(--soft);font-size:.93rem}code{font-size:.9em;overflow-wrap:anywhere}@media(max-width:600px){main{padding-top:32px}}
+:root{color-scheme:light;--bg:#eef4fb;--paper:#fff;--ink:#14243a;--quiet:#425978;--blue:#1555aa;--line:#cfdbec;--pale:#e6effc;--warning:#8f2920}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.55 "Segoe UI",system-ui,sans-serif}
+main{width:min(1100px,100% - 3rem);margin:auto;padding:2rem 0 3rem}
+header{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding-bottom:3rem}.brand,.tag{font-size:.82rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin:0}.tag{color:var(--quiet);background:var(--paper);border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem}
+.hero{display:grid;grid-template-columns:1.02fr 1fr;gap:3rem;align-items:center}.eyebrow{color:var(--blue);font-size:.85rem;font-weight:700;letter-spacing:.06em}.intro{font-size:1.12rem;color:var(--quiet);max-width:40ch}
+h1{margin:.35rem 0;font-size:clamp(2.6rem,6vw,4.55rem);letter-spacing:-.06em;line-height:1.04;max-width:11ch} h2{letter-spacing:-.02em;margin:.25rem 0 .6rem;font-size:1.7rem}
+.actions{display:flex;gap:1rem;align-items:center;flex-wrap:wrap;margin-top:1.7rem}a{color:#164d91;font-weight:650;text-underline-offset:.22em}a:focus-visible{outline:3px solid #2159ba;outline-offset:4px}
+.primary{display:inline-flex;align-items:center;gap:.55rem;background:var(--blue);color:white;text-decoration:none;border-radius:10px;padding:.85rem 1.2rem}.primary:hover{background:#104684}
+.micro{color:var(--quiet);font-size:.86rem;margin:.75rem 0 0}.preview{background:var(--paper);border:1px solid var(--line);border-radius:20px;box-shadow:0 16px 35px #1f436b14;padding:1.15rem}.preview small{color:var(--quiet)}.preview h2{font-size:1.45rem}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:.35rem;margin:.8rem 0 1.1rem;padding:0;list-style:none}.steps li{text-align:center;font-size:.78rem;font-weight:700;padding:.32rem;border-radius:6px;background:#f4f7fb;color:var(--quiet)}.steps .now{background:var(--blue);color:white}
+.option{padding:.55rem .75rem;border:1px solid var(--line);border-radius:8px;margin:.42rem 0;color:var(--quiet)}.option.active{color:var(--ink);background:var(--pale);border-color:#a9c2e7;font-weight:650}
+.drive{display:flex;justify-content:space-between;gap:.5rem;font-size:.92rem;padding:.65rem 0;border-bottom:1px solid var(--line)}.drive b{font-weight:650}.warning{color:var(--warning);font-size:.84rem;font-weight:650}
+.below{margin-top:3rem;padding-top:1.5rem;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr;gap:1.4rem}.below p{color:var(--quiet);max-width:55ch}.below a{display:inline-block;margin-right:.9rem;margin-bottom:.4rem}
+@media(max-width:780px){.hero,.below{grid-template-columns:1fr;gap:1.5rem}header{padding-bottom:1.75rem}h1{max-width:14ch}}@media(max-width:390px){main{width:calc(100% - 1.5rem)}.tag{font-size:.72rem}.preview{padding:.85rem}}
 </style>
-</head>
-<body><main>
-<header>
-<span class="pill">2.1 Preview</span>
-<h1>Drive Setup for Windows 11</h1>
-<p class="lede">Prepare a Windows Setup USB or install directly to a spare drive. The portable desktop app works offline and includes its source and validation notes.</p>
-<p class="warn"><strong>Use a disposable VM or a backed-up test drive.</strong> Setup erases the entire confirmed target. The app passed simulated checks, but USB boot and first boot have not yet been verified with this build.</p>
-<div class="actions"><a class="download" href="/Drive-Setup-2.1-Preview.zip" download>Download ZIP</a><a href="/Drive-Setup-2.1-Preview.zip.sha256">SHA-256</a><a href="/VALIDATION.txt">Validation record</a></div>
-<p class="meta">Windows 11 x64 · UEFI · Administrator approval required · Unsigned preview<br>Extract first, then open <code>DriveSetup.exe</code>. Bring your own <a href="https://www.microsoft.com/software-download/windows11">official Windows 11 ISO</a>.</p>
-</header>
-<section class="tiles" aria-label="Setup modes and options">
-<article><h2>Bootable USB</h2><p>Prepare Windows Setup media, then boot from the USB and choose the installation disk yourself.</p></article>
-<article><h2>Spare internal drive</h2><p>Apply Windows to the selected drive and create its own UEFI boot files. The app does not change the default boot order.</p></article>
-<article><h2>Optional setup</h2><p>Check your ISO’s hash, pre-create a local account, or opt into the TPM-only check bypass for clean USB installs. A local password is still required to sign in.</p></article>
+<main>
+<header><p class="brand">Ember · Drive Setup</p><p class="tag">3.0 Guided Preview</p></header>
+<section class="hero" aria-label="Download Drive Setup">
+<div><p class="eyebrow">Windows 11 · x64 · Portable</p><h1>Set up Windows in three steps.</h1>
+<p class="intro">Choose your Windows file, choose the destination, then review. Make a setup USB or install Windows directly on a spare drive.</p>
+<div class="actions"><a class="primary" href="/Drive-Setup-3.0-Guided-Preview.zip" download>Download for Windows <span aria-hidden="true">↓</span></a><a href="/README.txt">Read the quick start</a></div>
+<p class="micro">ZIP · 95 KB · Unsigned preview. Windows ISO not included.</p>
+</div>
+<section class="preview" aria-label="Illustration of the destination screen">
+<small>SCREEN PREVIEW · EXAMPLE DRIVE</small>
+<ol class="steps"><li>1 · File</li><li class="now">2 · Destination</li><li>3 · Review</li></ol>
+<h2>Choose where Windows goes</h2>
+<div class="option active">◉ &nbsp; Create a setup USB</div><div class="option">○ &nbsp; Install on a spare drive</div>
+<div class="drive"><span>Destination</span><b>USB drive · 32 GB · Disk 2</b></div>
+<p class="warning">Protected drives are hidden. Nothing is selected for you.</p>
 </section>
-<footer>Independent of Microsoft and Rufus. No ISO, telemetry, subscription, or online setup for the utility itself. <a href="/README.txt">Read the full setup and safety notes</a>.</footer>
-</main></body></html>
+</section>
+<section class="below" aria-label="Important information and source links">
+<div><h2>You decide what gets erased.</h2><p>Both tasks erase the selected drive. Review its model, capacity and disk number, then type a separate confirmation. The running Windows drive is protected. The app does not restart your PC.</p></div>
+<div><h2>Release details</h2><p>The redesigned flow and mocked safety checks passed. A real Windows installation and first boot are not yet verified.</p>
+<a href="/VALIDATION.txt">Test results</a><a href="/Drive-Setup-3.0-Guided-Preview.zip.sha256">SHA-256</a><a href="https://github.com/Joshmoodle001/ember-drive-setup">Source on GitHub</a><a href="/Drive-Setup-2.1-Preview.zip">Previous preview</a></div>
+</section>
+</main>

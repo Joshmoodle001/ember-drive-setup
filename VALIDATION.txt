@@ -1,40 +1,14 @@
-DRIVE SETUP 2.1 PREVIEW • VALIDATION RECORD
+DRIVE SETUP 3.0 GUIDED PREVIEW — VALIDATION
+=========================================
 
-What was checked:
-- Release executable built for x64 Windows with the embedded PowerShell engine
-  and requireAdministrator manifest. Test summaries and hashes follow below.
-- Mocked tests exercise disk protection, identity/layout rechecks, explicit
-  confirmation, compatibility scope, local account options and answer XML.
+Passed:
+• x64 .NET Framework 4.8 build, C# 5-compatible source, warnings as errors.
+• 202 wizard state and exact erase-confirmation checks.
+• 50 mocked engine checks, including protected drives, target identity,
+  changed options, plan verification and rejected writes.
+• The disk-writing engine is byte-for-byte unchanged from 2.1 Preview.
+• The archive contains the compiled app, source, instructions and checksum.
 
-Not yet verified on a live Windows target:
-- Actual USB setup boot and DISM operations on a sacrificial target.
-- Physical or VM first boot, UEFI boot-menu behavior and Windows Recovery.
-- Real local account provisioning and answer-file cleanup on each ISO edition.
-- TPM-only option in non-TPM UEFI and update behavior on unsupported hardware.
-- Unsigned-binary reputation, display scale and keyboard interaction in Windows.
-
-Before marking a release stable, verify all of these separately:
-1. UEFI Gen 2 VM with official 24H2 or 25H2 x64 media and a backed-up host.
-   Use virtual disks, not physical passthrough. Establish the standard
-   boot/install baseline with a supported Windows configuration.
-2. Non-TPM UEFI VM: prove unchanged USB is rejected as expected, then boot
-   compatibility USB. Confirm only the TPM setting changed in Setup's
-   offline SYSTEM hive. Verify Windows Setup still asks which drive to use.
-3. Internal application to a second disposable disk: record old host EFI
-   status and boot order, then verify the new disk boots independently with
-   the original disk disconnected. Verify WinRE and recoverability.
-4. Independently test USB and direct-SSD local provisioning, and Home and Pro
-   where supported. Verify both first and second boot with networking off:
-   no online signup, ordinary local authentication still required. Rotate
-   the temporary local password and remove residual password-bearing files.
-5. Cancel the erase confirmation; test target removal or renumbering,
-   mismatched ISO hash, insufficient capacity and partition changes. On real
-   Windows verify that no unintended disk, boot entry, or settings changed.
-
-Confirmed results for this archive:
-- 50 mocked PowerShell tests passed on PowerShell 7.4.13.
-- A clean C# 5 x64 Windows GUI build against .NET Framework 4.8 passed with warnings treated as errors.
-- PE metadata: x64 Windows GUI, 2.1.0.0, icon, requireAdministrator.
-- Embedded engine matched source byte-for-byte.
-57f3e471525ca1d80d10104beb3f254155a6089bda25c564dfc6a1aadcc55812  DriveSetup.exe
-83e56e3bdcf2b3cd8455fd8284cbe894ab5063462b5cba6b255a8bbb38ee61d2  Engine.ps1
+Not verified by these tests:
+• Physical drive writes, Windows Setup, first boot, activation, and local
+  account first sign-in. The guard tests never touched real disks.
